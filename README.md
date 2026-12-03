@@ -1,6 +1,6 @@
 # Ludik
 
-Android-приложение **Ludik**: Bingo + Gambling + English + AI.
+Android-приложение **Ludik**: Bingo + Gambling + English + Сделано ИИ.
 
 Текущая версия: **v1.0.0**
 
@@ -38,7 +38,6 @@ Android-приложение **Ludik**: Bingo + Gambling + English + AI.
 - **Bingo** — игра в бинго
 - **Gambling** — азартные мини-игры
 - **English** — обучение английскому
-- **AI** — ИИ-функции
 
 ## История версий
 
