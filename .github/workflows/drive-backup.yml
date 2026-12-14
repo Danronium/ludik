@@ -1,0 +1,76 @@
+name: Backup Ludik release to Google Drive
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. v2.4.22'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drive-backup-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install verified rclone
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 \
+            https://downloads.rclone.org/v1.71.2/rclone-v1.71.2-linux-amd64.zip \
+            -o "$RUNNER_TEMP/rclone.zip"
+          echo 'ab9fa5877cee91c64fdfd61a27028a458cf618b39259e5c371dc2ec34a12e415  '"$RUNNER_TEMP/rclone.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/rclone.zip" -d "$RUNNER_TEMP/rclone"
+          echo "$RUNNER_TEMP/rclone/rclone-v1.71.2-linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Copy and verify release files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RCLONE_CONFIG_LUDIK_TYPE: drive
+          RCLONE_CONFIG_LUDIK_SCOPE: drive
+          RCLONE_CONFIG_LUDIK_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          RCLONE_CONFIG_LUDIK_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
+          RCLONE_CONFIG_LUDIK_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}
+          RCLONE_CONFIG_LUDIK_TOKEN: ${{ secrets.DRIVE_RCLONE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'A Ludik release tag must look like v2.4.22.' >&2
+            exit 1
+          fi
+          for key in RCLONE_CONFIG_LUDIK_ROOT_FOLDER_ID RCLONE_CONFIG_LUDIK_CLIENT_ID RCLONE_CONFIG_LUDIK_CLIENT_SECRET RCLONE_CONFIG_LUDIK_TOKEN; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "Missing GitHub Actions secret for $key." >&2
+              exit 1
+            fi
+          done
+          version="${RELEASE_TAG#v}"
+          apk="Ludik_v${version}.apk"
+          source="source-v${version}.tar.gz"
+          payload="$RUNNER_TEMP/ludik-backup"
+          mkdir -p "$payload"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$apk" --pattern "$source" --dir "$payload"
+          if [[ ! -s "$payload/$apk" || ! -s "$payload/$source" ]]; then
+            echo "The release must contain both $apk and $source. No backup was uploaded." >&2
+            exit 1
+          fi
+          # Copy only; never mirror or delete Drive files. Refuse changed existing files.
+          rclone copy "$payload" "ludik:${RELEASE_TAG}" --checksum --immutable --retries 3
+          # Fail the job unless the Drive copy matches the local downloads.
+          rclone check "$payload" "ludik:${RELEASE_TAG}" --one-way --retries 3
+          echo "Verified APK and source archive for $RELEASE_TAG on Google Drive."
+          
