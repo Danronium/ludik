@@ -77,3 +77,32 @@ jobs:
           RCLONE_CONFIG_LUDIK_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           RCLONE_CONFIG_LUDIK_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
           RCLONE_CONFIG_LUDIK_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}
+          RCLONE_CONFIG_LUDIK_TOKEN: ${{ secrets.DRIVE_RCLONE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'A Ludik release tag must look like v2.4.22.' >&2
+            exit 1
+          fi
+          for key in RCLONE_CONFIG_LUDIK_ROOT_FOLDER_ID RCLONE_CONFIG_LUDIK_CLIENT_ID RCLONE_CONFIG_LUDIK_CLIENT_SECRET RCLONE_CONFIG_LUDIK_TOKEN; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "Missing GitHub Actions secret for $key." >&2
+              exit 1
+            fi
+          done
+          version="${RELEASE_TAG#v}"
+          apk="Ludik_v${version}.apk"
+          source="source-v${version}.tar.gz"
+          payload="$RUNNER_TEMP/ludik-backup"
+          mkdir -p "$payload"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$apk" --pattern "$source" --dir "$payload"
+          if [[ ! -s "$payload/$apk" || ! -s "$payload/$source" ]]; then
+            echo "The release must contain both $apk and $source. No backup was uploaded." >&2
+            exit 1
+          fi
+          # Copy only; never mirror or delete Drive files. Refuse changed existing files.
+          rclone copy "$payload" "ludik:${RELEASE_TAG}" --checksum --immutable --retries 3
+          # Fail the job unless the Drive copy matches the local downloads.
+          rclone check "$payload" "ludik:${RELEASE_TAG}" --one-way --retries 3
+          echo "Verified APK and source archive for $RELEASE_TAG on Google Drive."
